@@ -268,6 +268,7 @@ class VoiceClient(VoiceProtocol):
 
     warn_nacl = not has_nacl
     supported_modes: tuple[SupportedModes, ...] = (
+        "aead_xchacha20_poly1305_rtpsize",
         "xsalsa20_poly1305_lite",
         "xsalsa20_poly1305_suffix",
         "xsalsa20_poly1305",
@@ -597,6 +598,17 @@ class VoiceClient(VoiceProtocol):
 
         return header + box.encrypt(bytes(data), bytes(nonce)).ciphertext + nonce[:4]
 
+    def _encrypt_aead_xchacha20_poly1305_rtpsize(self, header: bytes, data) -> bytes:
+        aead = nacl.secret.Aead(bytes(self.secret_key))
+        nonce = bytearray(24)
+        nonce[:12] = header
+        
+        # For rtpsize variant, we append the RTP packet size as additional authenticated data
+        rtp_size = struct.pack(">I", len(header) + len(data))
+        encrypted = aead.encrypt(bytes(data), bytes(nonce), rtp_size)
+        
+        return header + encrypted + rtp_size
+
     def _decrypt_xsalsa20_poly1305(self, header, data):
         box = nacl.secret.SecretBox(bytes(self.secret_key))
 
@@ -621,6 +633,22 @@ class VoiceClient(VoiceProtocol):
         data = data[:-4]
 
         return self.strip_header_ext(box.decrypt(bytes(data), bytes(nonce)))
+
+    def _decrypt_aead_xchacha20_poly1305_rtpsize(self, header, data):
+        aead = nacl.secret.Aead(bytes(self.secret_key))
+        nonce = bytearray(24)
+        nonce[:12] = header
+        
+        # Extract the RTP size from the end of the packet (last 4 bytes)
+        rtp_size = data[-4:]
+        encrypted_data = data[:-4]
+
+        print(f"Header length: {len(header)}")
+        print(f"Nonce length: {len(nonce)}")
+        print(f"Nonce bytes: {bytes(nonce)}")
+        
+        decrypted = aead.decrypt(bytes(encrypted_data), bytes(nonce), rtp_size)
+        return self.strip_header_ext(decrypted)
 
     @staticmethod
     def strip_header_ext(data):
